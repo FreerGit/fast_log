@@ -4,4 +4,4 @@
  (inline_tests)
  (library_flags -linkall)
  (preprocess
-  (pps ppx_expect ppx_bench)))
+  (pps ppx_expect ppx_bench ppx_deriving.ord)))

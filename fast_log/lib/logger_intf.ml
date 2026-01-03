@@ -13,6 +13,12 @@ module type S = sig
     enabling type-safe printing on the consumer thread. *)
   type arg = Arg : 'a ty * 'a -> arg
 
+  type level =
+    | Debug
+    | Info
+    | Warn
+    | Error
+
   (** [log format args] enqueues a log entry.
         
     The [format] string contains placeholders like [%d], [%f], [%a], etc.
@@ -26,7 +32,7 @@ module type S = sig
       let alice = { name = "Alice"; id = 42 } in
       [%log "User %a logged in at %f" (alice : user) (Unix.gettimeofday ())]
     ]} *)
-  val log : string -> arg array -> unit
+  val log : level -> string -> arg array -> unit
 
   (** [init ()] starts the logger.
     
@@ -34,7 +40,7 @@ module type S = sig
     - Begins processing log entries asynchronously
     
     Must be called before any logging occurs. *)
-  val init : outputs:Output.t list -> unit -> unit
+  val init : outputs:Output.t list -> level:level -> unit -> unit
 
   (** [stop ()] gracefully shuts down the logger.
     
@@ -45,13 +51,13 @@ module type S = sig
     After calling [stop], no more logs will be processed. *)
   val stop : unit -> unit
 
-  module Logger_Interal : sig
-    val log0 : string -> unit
-    val log1 : string -> arg -> unit
-    val log2 : string -> arg -> arg -> unit
-    val log3 : string -> arg -> arg -> arg -> unit
-    val log4 : string -> arg -> arg -> arg -> arg -> unit
-    val log5 : string -> arg -> arg -> arg -> arg -> arg -> unit
-    val log6 : string -> arg -> arg -> arg -> arg -> arg -> arg -> unit
+  module Logger_Internal : sig
+    val log0 : level -> string -> unit
+    val log1 : level -> string -> arg -> unit
+    val log2 : level -> string -> arg -> arg -> unit
+    val log3 : level -> string -> arg -> arg -> arg -> unit
+    val log4 : level -> string -> arg -> arg -> arg -> arg -> unit
+    val log5 : level -> string -> arg -> arg -> arg -> arg -> arg -> unit
+    val log6 : level -> string -> arg -> arg -> arg -> arg -> arg -> arg -> unit
   end
 end

@@ -1,2 +1,5 @@
 (test
- (name test_fast_log))
+ (name test_runner)
+ (libraries alcotest fast_log)
+ (preprocess
+  (pps ppx_expect ppx_bench ppx_log)))

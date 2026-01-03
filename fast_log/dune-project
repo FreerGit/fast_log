@@ -19,13 +19,16 @@
  (name fast_log)
  (synopsis "A short synopsis")
  (description "A longer description")
+ (allow_empty)
  (depends
   ocaml
   dune
   ppxlib
   base
+  ppx_deriving
+  (alcotest :with-test)
   (core_bench :with-test)
-  (pxx_bench :with-test)
+  (ppx_bench :with-test)
   (ppx_expect :with-test))
  (tags
   (topics "to describe" your project)))

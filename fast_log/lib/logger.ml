@@ -17,12 +17,20 @@ module Make (Q : Queue_intf.S) : Logger_intf.S = struct
     ; args : arg array
     }
 
+  type level =
+    | Debug
+    | Info
+    | Warn
+    | Error
+  [@@deriving ord]
+
   let queue : entry Q.t = Q.make ()
   let running = ref false
   let consumer_thread : unit Domain.t option ref = ref None
   let pool_max_size = 128
   let format_buffer = Buffer.create 256
   let to_output = ref [||]
+  let log_level = ref Debug
 
   let pools : arg array Queue.t array =
     Array.init (pool_max_size + 1) ~f:(fun _ -> Queue.create ())
@@ -30,7 +38,7 @@ module Make (Q : Queue_intf.S) : Logger_intf.S = struct
 
   let locks = Array.init (pool_max_size + 1) ~f:(fun _ -> Stdlib.Mutex.create ())
 
-  let[@inline] get_args_array size =
+  let get_args_array size =
     if size <= pool_max_size
     then (
       Stdlib.Mutex.lock locks.(size);
@@ -44,7 +52,7 @@ module Make (Q : Queue_intf.S) : Logger_intf.S = struct
     else Array.create ~len:size (Arg (TInt, 0))
   ;;
 
-  let[@inline] return_args_array arr =
+  let return_args_array arr =
     let size = Array.length arr in
     if size <= pool_max_size
     then (
@@ -54,7 +62,7 @@ module Make (Q : Queue_intf.S) : Logger_intf.S = struct
       Stdlib.Mutex.unlock lock)
   ;;
 
-  let[@inline] print_arg (buf : Buffer.t) (Arg (ty, v) : arg) : unit =
+  let print_arg (buf : Buffer.t) (Arg (ty, v) : arg) : unit =
     match ty with
     | TInt -> Buffer.add_string buf (Int.to_string v)
     | TFloat -> Buffer.add_string buf (Float.to_string v)
@@ -64,7 +72,7 @@ module Make (Q : Queue_intf.S) : Logger_intf.S = struct
     | TCustom f -> f buf v
   ;;
 
-  let[@inline] format_entry (e : entry) =
+  let format_entry (e : entry) =
     Buffer.clear format_buffer;
     let fmt = e.format in
     let len = String.length fmt in
@@ -92,31 +100,38 @@ module Make (Q : Queue_intf.S) : Logger_intf.S = struct
     Buffer.contents format_buffer
   ;;
 
-  let[@inline] log format args = Q.push queue { format; args }
+  let log level format args =
+    match compare_level level !log_level >= 0 with
+    | true -> Q.push queue { format; args }
+    | false -> ()
+  ;;
 
   let rec consumer_loop ~sleep_us spins =
-    if !running
-    then (
-      match Q.pop queue with
-      | Some entry ->
-        let formatted = format_entry entry in
-        Array.iter !to_output ~f:(fun output ->
-          output.write formatted;
-          output.flush ());
-        (* Stdlib.print_endline (format_entry entry); *)
-        return_args_array entry.args;
-        consumer_loop ~sleep_us:(max 10 (sleep_us / 2)) 128
-      | None ->
+    match Q.pop queue with
+    | Some entry ->
+      let formatted = format_entry entry in
+      Array.iter !to_output ~f:(fun output ->
+        Stdlib.Printf.eprintf "in here\n";
+        (* debug *)
+        output.write formatted;
+        output.flush ());
+      return_args_array entry.args;
+      consumer_loop ~sleep_us:(max 10 (sleep_us / 2)) 128
+    | None ->
+      if !running
+      then
         if spins > 0
         then consumer_loop ~sleep_us (spins - 1)
         else (
           Unix.sleepf (Float.of_int sleep_us /. 1_000_000.);
-          consumer_loop ~sleep_us:(min 500 (sleep_us * 3 / 2)) 128))
+          consumer_loop ~sleep_us:(min 500 (sleep_us * 3 / 2)) 128)
+      else () (* stop: queue empty and not running *)
   ;;
 
-  let init ~outputs () =
+  let init ~outputs ~level () =
     to_output := Array.of_list outputs;
     running := true;
+    log_level := level;
     consumer_thread := Some (Domain.spawn (fun _ -> consumer_loop ~sleep_us:1 128))
   ;;
 
@@ -127,58 +142,71 @@ module Make (Q : Queue_intf.S) : Logger_intf.S = struct
   ;;
 
   (** Private parts of the Logger *)
-  module Logger_Interal = struct
-    let[@inline] log0 format = Q.push queue { format; args = [||] }
+  module Logger_Internal = struct
+    let enabled level = compare_level level !log_level >= 0
+    let log0 level format = if enabled level then Q.push queue { format; args = [||] }
 
-    let[@inline] log1 format a1 =
-      let args = get_args_array 1 in
-      args.(0) <- a1;
-      Q.push queue { format; args }
+    let log1 level format a1 =
+      if enabled level
+      then (
+        let args = get_args_array 1 in
+        args.(0) <- a1;
+        Q.push queue { format; args })
     ;;
 
-    let[@inline] log2 format a1 a2 =
-      let args = get_args_array 2 in
-      args.(0) <- a1;
-      args.(1) <- a2;
-      Q.push queue { format; args }
+    let log2 level format a1 a2 =
+      if enabled level
+      then (
+        let args = get_args_array 2 in
+        args.(0) <- a1;
+        args.(1) <- a2;
+        Q.push queue { format; args })
     ;;
 
-    let[@inline] log3 format a1 a2 a3 =
-      let args = get_args_array 3 in
-      args.(0) <- a1;
-      args.(1) <- a2;
-      args.(2) <- a3;
-      Q.push queue { format; args }
+    let log3 level format a1 a2 a3 =
+      if enabled level
+      then (
+        let args = get_args_array 3 in
+        args.(0) <- a1;
+        args.(1) <- a2;
+        args.(2) <- a3;
+        Q.push queue { format; args })
     ;;
 
-    let[@inline] log4 format a1 a2 a3 a4 =
-      let args = get_args_array 4 in
-      args.(0) <- a1;
-      args.(1) <- a2;
-      args.(2) <- a3;
-      args.(3) <- a4;
-      Q.push queue { format; args }
+    let log4 level format a1 a2 a3 a4 =
+      if enabled level
+      then (
+        let args = get_args_array 4 in
+        args.(0) <- a1;
+        args.(1) <- a2;
+        args.(2) <- a3;
+        args.(3) <- a4;
+        Q.push queue { format; args })
     ;;
 
-    let[@inline] log5 format a1 a2 a3 a4 a5 =
-      let args = get_args_array 5 in
-      args.(0) <- a1;
-      args.(1) <- a2;
-      args.(2) <- a3;
-      args.(3) <- a4;
-      args.(4) <- a5;
-      Q.push queue { format; args }
+    let log5 level format a1 a2 a3 a4 a5 =
+      if enabled level
+      then (
+        let args = get_args_array 5 in
+        args.(0) <- a1;
+        args.(1) <- a2;
+        args.(2) <- a3;
+        args.(3) <- a4;
+        args.(4) <- a5;
+        Q.push queue { format; args })
     ;;
 
-    let[@inline] log6 format a1 a2 a3 a4 a5 a6 =
-      let args = get_args_array 6 in
-      args.(0) <- a1;
-      args.(1) <- a2;
-      args.(2) <- a3;
-      args.(3) <- a4;
-      args.(4) <- a5;
-      args.(5) <- a6;
-      Q.push queue { format; args }
+    let log6 level format a1 a2 a3 a4 a5 a6 =
+      if enabled level
+      then (
+        let args = get_args_array 6 in
+        args.(0) <- a1;
+        args.(1) <- a2;
+        args.(2) <- a3;
+        args.(3) <- a4;
+        args.(4) <- a5;
+        args.(5) <- a6;
+        Q.push queue { format; args })
     ;;
   end
 end
